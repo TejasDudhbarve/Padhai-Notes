@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="hi-Latn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Meri Padhai Notes</title>
+<meta name="claude:search" content="A study notes notebook where you write a question and its answer under a subject, then search, reread, edit or delete them. It looks like a ruled school copy and works for revision.">
+<link href="https://fonts.googleapis.com/css2?family=Kalam:wght@700&family=Hind:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#f5f8fc;--paper:#fff;--ink:#17223b;--blue:#2345a8;--on:#fff;--line:#cbd9ee;--red:#d8505a}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#111827;--paper:#1a2336;--ink:#e8edf8;--blue:#9db5ff;--on:#111827;--line:#334361;--red:#f0808a}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#111827;--paper:#1a2336;--ink:#e8edf8;--blue:#9db5ff;--on:#111827;--line:#334361;--red:#f0808a}
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Hind,sans-serif}
+main{max-width:640px;margin:auto;padding:20px 16px}
+h1{font:700 2rem Kalam,cursive;color:var(--blue);margin:0 0 12px}
+form,article{background:var(--paper);border:1px solid var(--line);border-left:4px solid var(--red);border-radius:6px;padding:14px;margin-bottom:12px}
+input,textarea{width:100%;font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:8px 10px;margin-bottom:10px}
+button{font:600 1rem Hind,sans-serif;background:var(--blue);color:var(--on);border:0;border-radius:6px;padding:8px 14px;margin-right:8px;cursor:pointer}
+button.alt{background:none;color:var(--blue);border:1px solid var(--line)}
+button:disabled{opacity:.5}
+small{color:var(--red);font-weight:600}
+h2{font-size:1.1rem;margin:2px 0 8px;overflow-wrap:anywhere}
+details p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:28px;background:repeating-linear-gradient(transparent 0 27px,var(--line) 27px 28px);margin:8px 0}
+summary{cursor:pointer;color:var(--blue)}
+#tabs{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}#tabs button{margin:0}
+#today{font-weight:600;color:var(--blue);margin:0 0 10px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Meri Padhai Notes</h1>
+<p id="today"></p>
+<form id="f">
+<input id="s" placeholder="Subject (jaise Science)" aria-label="Subject" maxlength="60">
+<input id="q" placeholder="Sawal" aria-label="Sawal" required maxlength="500">
+<textarea id="a" rows="5" placeholder="Jawab apne shabdon mein likhein" aria-label="Jawab" required maxlength="5000"></textarea>
+<button id="save" disabled>Save karein</button><button type="button" class="alt" id="cancel" hidden>Cancel</button>
+</form>
+<p id="msg" role="status">Notes load ho rahe hain…</p>
+<input id="find" type="search" placeholder="Notes khojein" aria-label="Notes khojein">
+<div id="tabs"></div>
+<div id="test"></div>
+<div id="list"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let notes=[],col=null,editing=null;
+const local=()=>{try{return JSON.parse(localStorage.getItem('notes'))||[]}catch(e){return[]}};
+function el(tag,text,parent){const e=document.createElement(tag);e.textContent=text;parent.append(e);return e}
+let sub=null,starOnly=false,queue=null,score=0,total=0;
+const day=t=>new Date(t).toDateString();
+const rank=n=>n.bad?2:Date.now()-(n.seen||n.t)>3*864e5?1:0;
+const order=(x,y)=>rank(y)-rank(x)||y.t-x.t;
+const pool=()=>notes.filter(n=>(sub===null||n.s===sub)&&(!starOnly||n.star));
+function btn(text,parent,fn,on){const b=el('button',text,parent);b.type='button';if(!on)b.className='alt';b.onclick=fn;return b}
+async function change(n,patch){
+  try{await put({...n,...patch});render();return true}
+  catch(e){$('msg').textContent='Save nahi hua. Dobara koshish karein.';return false}
+}
+function stats(){
+  const now=Date.now(),days=new Set();
+  notes.forEach(n=>{days.add(day(n.t));(n.d||[]).forEach(x=>days.add(x))});
+  const d=new Date();let streak=0;
+  if(!days.has(d.toDateString()))d.setDate(d.getDate()-1);
+  while(days.has(d.toDateString())){streak++;d.setDate(d.getDate()-1)}
+  $('today').textContent='Aaj likhe sawal: '+notes.filter(n=>day(n.t)===day(now)).length+'. Lagataar padhai: '+streak+' din.';
+}
+function tabs(){
+  const box=$('tabs');box.textContent='';
+  if(queue)return;
+  const subs=[...new Set(notes.map(n=>n.s).filter(Boolean))];
+  if(sub!==null&&!subs.includes(sub))sub=null;
+  btn('Sab',box,()=>{sub=null;render()},sub===null);
+  subs.forEach(s=>btn(s,box,()=>{sub=s;render()},sub===s));
+  btn('⭐ Important',box,()=>{starOnly=!starOnly;render()},starOnly);
+  btn('Test shuru karein',box,()=>{queue=pool().sort(order);total=queue.length;score=0;if(!total)queue=null;render()},true);
+}
+function test(){
+  const box=$('test');box.textContent='';
+  $('f').hidden=$('find').hidden=$('list').hidden=!!queue;
+  if(!queue)return;
+  const c=el('article','',box),stop=()=>{queue=null;render()};
+  if(!queue.length){el('h2','Test poora! '+total+' mein se '+score+' yaad the.',c);btn('Wapas jayein',c,stop,true);return}
+  const n=queue[0];
+  el('small',(total-queue.length+1)+' / '+total+(n.s?', '+n.s:''),c);
+  el('h2',n.q,c);
+  const d=el('details','',c);el('summary','Jawab dekhein',d);el('p',n.a,d);
+  const row=el('div','',d);
+  const mark=async ok=>{
+    row.querySelectorAll('button').forEach(b=>b.disabled=true);
+    const now=Date.now(),days=[...new Set([...(n.d||[]),day(now)])].slice(-60);
+    queue.shift();if(ok)score++;
+    if(!await change(n,{seen:now,bad:!ok,d:days})){queue.unshift(n);if(ok)score--;render()}
+  };
+  btn('Yaad tha',row,()=>mark(true),true);btn('Bhool gaya',row,()=>mark(false));
+  btn('Test band karein',c,stop);
+}
+function render(){
+  stats();tabs();test();
+  const t=$('find').value.toLowerCase();
+  $('list').textContent='';
+  const shown=pool().filter(n=>(n.s+n.q+n.a).toLowerCase().includes(t)).sort(order);
+  if(!shown.length)el('p',notes.length?'Koi note nahi mila.':'Abhi koi note nahi hai. Upar apna pehla sawal likhein.',$('list'));
+  shown.forEach(n=>{
+    const c=el('article','',$('list'));
+    const tag=[n.s,rank(n)?'Dobara padhein':''].filter(Boolean).join(', ');
+    if(tag)el('small',tag,c);
+    el('h2',n.q,c);
+    const d=el('details','',c);el('summary','Jawab dekhein',d);el('p',n.a,d);
+    btn(n.star?'⭐ Important':'☆ Important',c,()=>change(n,{star:!n.star}));
+    const e=el('button','Badlein',c);e.className='alt';
+    e.onclick=()=>{editing=n;$('s').value=n.s;$('q').value=n.q;$('a').value=n.a;$('cancel').hidden=false;$('f').scrollIntoView()};
+    const x=el('button','Hatayein',c);x.className='alt';
+    x.onclick=()=>{if(x.dataset.sure)remove(n);else{x.dataset.sure=1;x.textContent='Pakka hatayein?'}};
+  });
+}
+function reset(){editing=null;$('f').reset();$('cancel').hidden=true}
+async function put(n){
+  const {id,...data}=n;
+  if(col)await col.doc(id).set(data);
+  const next=notes.filter(m=>m.id!==n.id).concat(n);
+  if(!col)localStorage.setItem('notes',JSON.stringify(next));
+  notes=next;
+}
+async function remove(n){
+  try{
+    if(col)await col.doc(n.id).delete();
+    const next=notes.filter(m=>m.id!==n.id);
+    if(!col)localStorage.setItem('notes',JSON.stringify(next));
+    notes=next;if(editing&&editing.id===n.id)reset();render();
+  }catch(e){$('msg').textContent='Hata nahi paye. Dobara koshish karein.'}
+}
+$('f').onsubmit=async ev=>{
+  ev.preventDefault();
+  $('save').disabled=true;
+  const n={...(editing&&notes.find(m=>m.id===editing.id)),id:editing?editing.id:'n'+Date.now()+Math.random().toString(36).slice(2,6),t:editing?editing.t:Date.now(),s:$('s').value.trim(),q:$('q').value.trim(),a:$('a').value.trim()};
+  try{await put(n);reset();render();$('msg').textContent='Save ho gaya.'}
+  catch(e){$('msg').textContent='Save nahi hua. Aapka likha yahin hai, dobara koshish karein.'}
+  $('save').disabled=false;
+};
+$('cancel').onclick=reset;
+$('find').oninput=render;
+function useLocal(){notes=local();$('msg').textContent='Notes sirf isi browser mein save honge.';$('save').disabled=false;render()}
+(async()=>{
+  try{
+    const c=window.claude;
+    const db=c&&await c.use('db'),user=c&&await c.use('user');
+    const id=user&&await user.id();
+    if(!db||!id)return useLocal();
+    col=db.collection('data/users/'+id);
+    col.onSnapshot(s=>{
+      notes=s.docs.map(d=>({id:d.id,...d.data()}));
+      $('msg').textContent='';$('save').disabled=false;render();
+    },()=>{$('msg').textContent='Notes load nahi hue. Page dobara kholein.'});
+  }catch(e){useLocal()}
+})();
+</script>
+</body>
+</html>
